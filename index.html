@@ -115,7 +115,7 @@ label{display:block;font-size:14px;color:var(--mut);margin:8px 0 6px}
 <div style="text-align:center"><button class="link" id="rst">Сбросить весь прогресс</button></div>
 </div>
 </main>
-<div id="toast"></div><div id="lock"><div class="gb"><h2>🔒 Вход</h2><p class="meta">Войди в аккаунт или создай новый. Имя будет показано в рейтинге.</p><input id="lnm" maxlength="30" placeholder="Имя или фамилия" autocomplete="username"><div style="height:8px"></div><input id="lpw" type="password" placeholder="Пароль (минимум 4 символа)" autocomplete="current-password"><p class="meta" id="linv" style="color:var(--ok)"></p><div class="meta" id="lerr" style="color:var(--bad)"></div><button class="big" id="lin">Войти</button><button class="big sec" id="lreg">Создать аккаунт</button><p class="meta" id="lkh">Аккаунт хранится на сервере. Войти можно с любого телефона по имени и паролю, но работает он только на одном.</p><p class="meta" id="ldg" style="color:var(--bad)"></p></div></div>
+<div id="toast"></div><div id="lock"><div class="gb"><h2>🔒 Вход</h2><p class="meta">Войди в аккаунт или создай новый. Имя будет показано в рейтинге.</p><input id="lnm" maxlength="30" placeholder="Имя или фамилия" autocomplete="username"><div style="height:8px"></div><input id="lpw" type="password" placeholder="Пароль (минимум 4 символа)" autocomplete="current-password"><p class="meta" id="linv" style="color:var(--ok)"></p><div class="meta" id="lerr" style="color:var(--bad)"></div><button class="big" id="lin">Войти</button><button class="big sec" id="lreg">Создать аккаунт</button><p class="meta" id="lkh">Один аккаунт — один телефон. Вход со второго телефона блокирует аккаунт.</p><p class="meta" id="ldg" style="color:var(--bad)"></p></div></div>
 <div id="inverr" class="hide"><div class="gb"><h2>⛔ Ошибка</h2><p>Эта пригласительная ссылка уже использована или недействительна.</p><button class="big" id="inverrok">Понятно</button></div></div>
 <div id="gate" class="hide"><div class="gb"><h2>Как тебя зовут?</h2><p class="meta">Аккаунт подтверждён. Напиши фамилию — она появится в общем рейтинге.</p><input id="nm" type="text" maxlength="30" placeholder="Фамилия" autocomplete="family-name"><div class="meta" id="nerr" style="color:var(--bad)"></div><button class="big" id="nok">Войти</button></div></div>
 <script>
@@ -300,11 +300,13 @@ async function api(path,method,body){
  try{const r=await fetch(DB_URL.replace(/\/+$/,'')+'/a/lech-lat'+(path?'/'+path:'')+'.json',{method:method||'GET',body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal:c.signal});
   if(!r.ok)throw new Error('http'+r.status);return await r.json()}finally{clearTimeout(to)}}
 const rnd=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),x=>x.toString(16).padStart(2,'0')).join('');
-let DEV=ld('anat_dev','');if(!DEV){DEV=rnd();sv('anat_dev',DEV)}
+let DEV='';function devInit(){DEV=ld('anat_dev','');sv('anat_dev',DEV||(DEV=rnd()))}
 /* адрес личных данных вычисляется из имени и пароля: без пароля их не найти */
 async function vkey(k,pw){const km=await SUB.importKey('raw',U8(pw),'PBKDF2',false,['deriveBits']);
  return b64u(new Uint8Array(await SUB.deriveBits({name:'PBKDF2',salt:U8('anat|'+k),iterations:100000,hash:'SHA-256'},km,256)))}
-let busy=false;
+let busy=false,LKL=[];
+const FP=[(navigator.userAgent.match(/iPhone|iPad|Android|Windows|Macintosh|Linux/)||['?'])[0],Math.min(screen.width,screen.height),Math.max(screen.width,screen.height),window.devicePixelRatio||1,navigator.maxTouchPoints||0,Intl.DateTimeFormat().resolvedOptions().timeZone||''].join('|');
+const BLOCKED='🔒 Аккаунт заблокирован: вход со второго телефона. Напиши основателю.';
 async function auth(create){
  const nm=$('#lnm').value.trim().replace(/\s+/g,' '),pw=$('#lpw').value,k=nm.toLowerCase().slice(0,30),e=$('#lerr');
  if(busy)return;
@@ -321,16 +323,25 @@ async function auth(create){
    if(await api('names/'+nk)){e.textContent=create?'Это имя уже занято':'Неверный пароль';return}
    if(!create&&!mig){e.textContent='Такого аккаунта нет — нажми «Создать аккаунт»';return}
    if(!mig&&REQUIRE_INVITE&&!(INVST&&INVST.ok)){e.textContent='Регистрация только по пригласительной ссылке';return}
-   s=mig?loc.s:DEF();v={uid:rnd(),name:nm.slice(0,30),dev:DEV,s:JSON.stringify(s),ts:Date.now()};
+   s=mig?loc.s:DEF();v={uid:rnd(),name:nm.slice(0,30),dev:DEV,fp:FP,s:JSON.stringify(s),ts:Date.now()};
    await api('','PATCH',{['names/'+nk]:v.uid,['vault/'+K]:v});
   }else{
    if(create){e.textContent='Такой аккаунт уже есть — нажми «Войти»';return}
    s=Object.assign(DEF(),JSON.parse(v.s||'{}'));
    if(v.dev===DEV&&loc&&loc.uid===v.uid&&loc.s&&(loc.s.t||0)>(s.t||0))s=loc.s;
-   await api('vault/'+K,'PATCH',{dev:DEV});
+   const m=(await api('members/'+v.uid))||{};
+   if(!FK){
+    if(m.lk){e.textContent=BLOCKED;return}
+    if(v.dev!==DEV&&v.fp!==FP){
+     if(m.nd)await api('members/'+v.uid,'PATCH',{nd:0});
+     else{await api('members/'+v.uid,'PATCH',{i:v.uid,n:v.name,lk:Date.now()});e.textContent=BLOCKED;return}
+    }
+   }
+   await api('vault/'+K,'PATCH',{dev:DEV,fp:FP});
   }
   const same=loc&&loc.uid===v.uid;
   ACC[k]={name:v.name,h:h,uid:v.uid,k:K,s:s,inv:same?loc.inv:'',invT:same?loc.invT:0};sv(AK,ACC);
+  try{const d=await api('dec/'+v.uid);if(d)await ingestObj({k:'s',p:d.p,s:d.s})}catch(x){}
   e.textContent='';$('#lpw').value='';enter(k);
  }catch(x){e.textContent='Нет связи с сервером. Проверь интернет и попробуй ещё раз'}
  finally{busy=false}
@@ -358,9 +369,9 @@ function myId(){return (ACC[CUR]&&ACC[CUR].uid)||''}
 function pushScore(){renderRank();accPush()}
 function queue(){clearTimeout(pt);pt=setTimeout(flush,1200)}
 function kick(){READY=false;sv(CK,'');sv('anat_kick',1);location.reload()}
-async function devOk(){const d=await api('vault/'+ACC[CUR].k+'/dev');return !d||d===DEV}
+async function devOk(){if(FK)return true;const a=ACC[CUR],[d,l]=await Promise.all([api('vault/'+a.k+'/dev'),api('members/'+a.uid+'/lk')]);return !l&&(!d||d===DEV)}
 async function flush(){if(!CUR||!READY)return;
- try{if(!await devOk())return kick();await api('vault/'+ACC[CUR].k,'PATCH',{s:JSON.stringify(ACC[CUR].s),ts:Date.now()});await accPush()}catch(e){}}
+ try{if(!await devOk())return kick();await api('vault/'+ACC[CUR].k,'PATCH',{s:JSON.stringify(ACC[CUR].s),ts:Date.now(),fp:FP});await accPush()}catch(e){}}
 async function logout(){clearTimeout(pt);await flush();sv(CK,'');location.reload()}
 function ago(t){const m=Math.round((Date.now()-t)/6e4);return !t?'—':m<2?'сейчас':m<60?m+' мин назад':m<1440?Math.round(m/60)+' ч назад':Math.round(m/1440)+' дн назад'}
 function buildLb(){const me={id:UID||CUR,name:S.name,score:S.done.length,best:myCard().b};
@@ -464,7 +475,7 @@ async function _poll(){
   if(!READY){READY=true;await flush();accPush(true)}
   if(FK){
    const [m,d,c,r]=await Promise.all(['members','dec','claim','rev'].map(p=>api(p)));
-   AS.regs={};AS.cl={};GRPM={};
+   AS.regs={};AS.cl={};GRPM={};LKL=Object.values(m||{}).filter(x=>x.lk&&x.i);
    for(const x of Object.values(m||{})){if(x.grp)GRPM[x.i]=1;await ingestObj(Object.assign({},x,{k:'reg'}))}
    for(const x of Object.values(d||{}))await ingestObj({k:'s',p:x.p,s:x.s});
    for(const th in c||{})for(const i in c[th])await ingestObj(Object.assign({k:'claim',th:th,i:i},c[th][i]));
@@ -516,7 +527,7 @@ async function claimInvite(){
  if(w&&w!==myId()){a.inv='';a.invT=0;sv(AK,ACC);showInvErr()}
  INV='';sv('anat_inv','');INVST=null;$('#linv').textContent=''}
 async function accPush(force){if(!CUR||!ACC[CUR]||!READY)return;const c=myCard(),g=AS.grp&&AS.grp.x>Date.now()?AS.grp.t:'',k=[c.n,c.s,c.b,c.c,c.o,c.g,g].join('|');if(!force&&k===lastReg)return;lastReg=k;
- try{await api('members/'+c.i,'PUT',{i:c.i,n:c.n,s:c.s,b:c.b,c:c.c,o:c.o,g:c.g,v:ACC[CUR].inv||'',grp:g,t:Date.now()})}catch(e){lastReg=''}}
+ try{await api('members/'+c.i,'PATCH',{i:c.i,n:c.n,s:c.s,b:c.b,c:c.c,o:c.o,g:c.g,v:ACC[CUR].inv||'',grp:g,t:Date.now()})}catch(e){lastReg=''}}
 function accEnter(){
  if(checkBadges().length)save();waitKey='';
  PREVST=myStatus();applyAccess();
@@ -584,7 +595,8 @@ function renderAdm(){
  const list=Object.values(U),pend=list.filter(u=>stOf(u.i)=='pend').length,act=list.filter(u=>Date.now()-u.t<864e5).length;
  box.append(elx('div','meta','Участников: '+list.length+' · ожидают доступа: '+pend+' · заходили за 24 ч: '+act+' · это видишь только ты'));
  if(FK){const rf=elx('button','big sec','🔄 Обновить');rf.onclick=async()=>{rf.disabled=true;await accPoll();rf.disabled=false;toast(netA?'Список обновлён':'Нет связи с сервером')};
-  box.append(rf,elx('div','meta',netA===false?'⚠️ Нет связи с сервером':upd?'Обновлено в '+new Date(upd).toLocaleTimeString('ru-RU')+' · само каждые 20 секунд':'Загружаю…'))}
+  box.append(rf,elx('div','meta',netA===false?'⚠️ Нет связи с сервером':upd?'Обновлено в '+new Date(upd).toLocaleTimeString('ru-RU')+' · само каждые 20 секунд':'Загружаю…'))
+  for(const x of LKL){const u=elx('button','big sec','🔓 Разблокировать (второй телефон): '+x.n);u.onclick=async()=>{try{await api('members/'+x.i,'PATCH',{lk:0,nd:1});await accPoll();toast('Разблокирован')}catch(e){toast('Нет связи с сервером')}};box.append(u)}}
  if(!FK){box.append(elx('div','meta','Чтобы одобрять доступ и создавать ссылки, введи код основателя.'));founderBox(box)}
  else{
   const gh=elx('div',null,'🔑 Общий код доступа для группы');gh.style.cssText='font-weight:700;margin-top:10px';box.append(gh);
@@ -655,14 +667,14 @@ function diag(){if(!DB_URL)$('#ldg').textContent='⚠️ Сервер не по�
  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
  try{
   await new Promise(r=>{const sc=$('#tgsdk');if(window.Telegram||!sc)return r();sc.addEventListener('load',r);sc.addEventListener('error',r);setTimeout(r,2500)});
-  await hydrate();try{const r=await idbGet('anat_accts');if(r)LEG=Object.assign(JSON.parse(r),LEG)}catch(e){}
+  await hydrate();devInit();try{const r=await idbGet('anat_accts');if(r)LEG=Object.assign(JSON.parse(r),LEG)}catch(e){}
    {const a=ld('anat_as2',null);if(a&&(a.lt||0)>(AS.lt||0))AS=Object.assign(mkAS(),a);const mi=ld('anat_myinv',null);if(Array.isArray(mi)&&mi.length>MYINV.length)MYINV=mi;if(!INV)INV=ld('anat_inv','')||'';
     const ac=ld('anat_adm','');if(typeof ac=='string'&&ac.length>5)await unlockFounder(ac);readTgInv()}
   const w=tgw();if(w){try{w.ready();w.expand()}catch(e){}}
   {const cur=ld(CK,''),old=ld('anat_cur','');
    if(cur&&ACC[cur]&&ACC[cur].k)enter(cur);
    else if(!cur&&!Object.keys(ACC).length&&LEG[old]){$('#lnm').value=LEG[old].name;$('#lerr').textContent='Мы обновили сайт: введи пароль ещё раз и нажми «Войти» — прогресс перенесётся'}
-   if(ld('anat_kick',0)){$('#lerr').textContent='В этот аккаунт вошли с другого телефона, здесь он отключён';sv('anat_kick',0)}}
+   if(ld('anat_kick',0)){$('#lerr').textContent='Аккаунт открывали со второго телефона. Здесь он отключён.';sv('anat_kick',0)}}
   await invStartup();
  }catch(e){}
  $('#lin').disabled=$('#lreg').disabled=false;diag();
